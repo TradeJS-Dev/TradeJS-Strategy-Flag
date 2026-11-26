@@ -1,6 +1,6 @@
 {
   "name": "@tradejs/strategy-flag",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Flag looks for a strong move to resume after a short pullback.",
   "type": "module",
   "packageManager": "yarn@4.13.0",
