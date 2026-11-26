@@ -1,7 +1,7 @@
 {
   "name": "@tradejs/strategy-flag",
   "version": "0.1.7",
-  "description": "Bullish and bearish flag continuation strategy with pole, counter-trend channel, breakout confirmation, and geometry-based risk for TradeJS.",
+  "description": "Flag looks for a strong move to resume after a short pullback.",
   "type": "module",
   "packageManager": "yarn@4.13.0",
   "engines": {

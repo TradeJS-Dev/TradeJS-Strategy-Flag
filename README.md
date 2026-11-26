@@ -1,6 +1,10 @@
 # @tradejs/strategy-flag
 
-TradeJS strategy plugin providing `Flag`.
+Flag looks for a strong move to resume after a short pullback. The pullback
+forms the flag, and a break out of it can signal that the original move is
+continuing.
+
+[See examples and configuration in the TradeJS Marketplace](https://tradejs.dev/marketplace/flag).
 
 ## Strategy overview
 
