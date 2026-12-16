@@ -300,32 +300,28 @@ const directionalThreshold = ({
   return side > 0 ? side : global;
 };
 
-const calculateAtr = (
+// The final element is the breakout bar and must not enter the ATR.
+const calculatePriorAtr = (
   candles: IndexedCandle[],
   period: number,
 ): number | null => {
-  const relevant = candles.slice(-(period + 1));
-  if (relevant.length < 2) return null;
-
-  const trueRanges: number[] = [];
-  for (let index = 1; index < relevant.length; index += 1) {
-    const current = relevant[index]?.candle;
-    const previous = relevant[index - 1]?.candle;
+  const end = candles.length - 1;
+  let sum = 0;
+  let count = 0;
+  for (let index = Math.max(1, end - period); index < end; index += 1) {
+    const current = candles[index]?.candle;
     const high = asNumber(current?.high);
     const low = asNumber(current?.low);
-    const previousClose = asNumber(previous?.close);
+    const previousClose = asNumber(candles[index - 1]?.candle.close);
     if (high == null || low == null || previousClose == null) continue;
-    trueRanges.push(
-      Math.max(
-        high - low,
-        Math.abs(high - previousClose),
-        Math.abs(low - previousClose),
-      ),
+    sum += Math.max(
+      high - low,
+      Math.abs(high - previousClose),
+      Math.abs(low - previousClose),
     );
+    count += 1;
   }
-
-  if (trueRanges.length === 0) return null;
-  return trueRanges.reduce((sum, value) => sum + value, 0) / trueRanges.length;
+  return count ? sum / count : null;
 };
 
 const regress = (
@@ -424,64 +420,59 @@ const findBoundaryPivots = ({
   return result;
 };
 
-const calculatePoleEfficiency = (candles: IndexedCandle[]) => {
-  let path = 0;
-  for (let index = 1; index < candles.length; index += 1) {
-    const previous = asNumber(candles[index - 1]?.candle.close);
-    const current = asNumber(candles[index]?.candle.close);
-    if (previous != null && current != null)
-      path += Math.abs(current - previous);
-  }
-  const first = asNumber(candles[0]?.candle.close);
-  const last = asNumber(candles[candles.length - 1]?.candle.close);
-  if (first == null || last == null || path <= Number.EPSILON) return 0;
-  return Math.abs(last - first) / path;
-};
-
-const calculatePoleDirectionalConsistency = (
+const measurePolePath = (
   candles: IndexedCandle[],
+  start: number,
+  end: number,
   direction: Direction,
 ) => {
+  let path = 0;
   let directionalSteps = 0;
   let observedSteps = 0;
-  for (let index = 1; index < candles.length; index += 1) {
-    const previous = asNumber(candles[index - 1]?.candle.close);
+  let previous = asNumber(candles[start]?.candle.close);
+  for (let index = start + 1; index <= end; index += 1) {
     const current = asNumber(candles[index]?.candle.close);
-    if (previous == null || current == null) continue;
-    observedSteps += 1;
-    if (
-      (direction === "LONG" && current > previous) ||
-      (direction === "SHORT" && current < previous)
-    ) {
-      directionalSteps += 1;
+    if (previous != null && current != null) {
+      path += Math.abs(current - previous);
+      observedSteps += 1;
+      if (direction === "LONG" ? current > previous : current < previous) {
+        directionalSteps += 1;
+      }
     }
+    previous = current;
   }
-  return observedSteps > 0 ? directionalSteps / observedSteps : 0;
+  return {
+    path,
+    consistency: observedSteps ? directionalSteps / observedSteps : 0,
+  };
 };
 
-const averageCandleRange = (candles: IndexedCandle[]) => {
-  if (candles.length === 0) return null;
+const averageCandleRange = (
+  candles: IndexedCandle[],
+  start: number,
+  end: number,
+) => {
   let sum = 0;
-  for (const { candle } of candles) {
+  for (let index = start; index < end; index += 1) {
+    const { candle } = candles[index]!;
     const high = asNumber(candle.high);
     const low = asNumber(candle.low);
     if (high == null || low == null || high < low) return null;
     sum += high - low;
   }
-  return sum / candles.length;
+  return sum / (end - start);
 };
 
 const calculatePoleTerminalExpansion = (
   candles: IndexedCandle[],
+  start: number,
+  end: number,
   terminalBars: number,
 ) => {
-  const boundedTerminalBars = Math.min(
-    Math.max(1, terminalBars),
-    candles.length - 1,
-  );
-  if (boundedTerminalBars <= 0) return null;
-  const priorRange = averageCandleRange(candles.slice(0, -boundedTerminalBars));
-  const terminalRange = averageCandleRange(candles.slice(-boundedTerminalBars));
+  const split = Math.max(start + 1, end - Math.max(1, terminalBars));
+  if (split >= end) return null;
+  const priorRange = averageCandleRange(candles, start, split);
+  const terminalRange = averageCandleRange(candles, split, end);
   if (
     priorRange == null ||
     terminalRange == null ||
@@ -547,22 +538,18 @@ const buildCandidate = ({
   flagBars: number;
   options: FlagEngineOptions;
 }): FlagPattern | null => {
-  const prior = state.candles.slice(0, -1);
-  const flagStartPosition = prior.length - flagBars;
+  const { candles } = state;
+  const flagStartPosition = candles.length - 1 - flagBars;
   const poleEndPosition = flagStartPosition - 1;
   const poleStartPosition = poleEndPosition - options.poleLookbackBars;
   if (poleStartPosition < 0) return null;
 
-  const flagCandles = prior.slice(flagStartPosition);
-  const poleCandles = prior.slice(poleStartPosition, poleEndPosition + 1);
-  const poleStartCandle = poleCandles[0];
-  const poleEndCandle = poleCandles[poleCandles.length - 1];
+  const poleStartCandle = candles[poleStartPosition];
+  const poleEndCandle = candles[poleEndPosition];
   const poleStartClose = asNumber(poleStartCandle?.candle.close);
   const poleEndClose = asNumber(poleEndCandle?.candle.close);
   const currentClose = asNumber(current.candle.close);
-  const previousClose = asNumber(
-    flagCandles[flagCandles.length - 1]?.candle.close,
-  );
+  const previousClose = asNumber(candles[candles.length - 2]?.candle.close);
   if (
     !poleStartCandle ||
     !poleEndCandle ||
@@ -577,6 +564,14 @@ const buildCandidate = ({
 
   const signedPoleMove = poleEndClose - poleStartClose;
   if (Math.abs(signedPoleMove) <= Number.EPSILON) return null;
+  const poleMove = Math.abs(signedPoleMove);
+  const poleMovePct = (poleMove / Math.abs(poleStartClose)) * 100;
+  const poleMoveAtr = atr > 0 ? poleMove / atr : 0;
+  if (
+    poleMovePct < options.minPoleMovePct ||
+    poleMoveAtr < options.minPoleMoveAtr
+  )
+    return null;
   const direction: Direction = signedPoleMove > 0 ? "LONG" : "SHORT";
   const kind: FlagPatternKind =
     direction === "LONG" ? "bull_flag" : "bear_flag";
@@ -604,30 +599,6 @@ const buildCandidate = ({
     short: options.maxChannelWidthAtrShort,
     direction,
   });
-  const poleMove = Math.abs(signedPoleMove);
-  const poleMovePct = (poleMove / Math.abs(poleStartClose)) * 100;
-  const poleMoveAtr = atr > 0 ? poleMove / atr : 0;
-  const poleEfficiencyRatio = calculatePoleEfficiency(poleCandles);
-  const poleDirectionalConsistencyRatio = calculatePoleDirectionalConsistency(
-    poleCandles,
-    direction,
-  );
-  const poleTerminalExpansionRatio = calculatePoleTerminalExpansion(
-    poleCandles,
-    options.poleTerminalBars,
-  );
-  if (
-    poleMovePct < options.minPoleMovePct ||
-    poleMoveAtr < options.minPoleMoveAtr ||
-    poleEfficiencyRatio < options.minPoleEfficiencyRatio ||
-    poleDirectionalConsistencyRatio < minPoleDirectionalConsistencyRatio ||
-    (maxPoleTerminalExpansionRatio > 0 &&
-      (poleTerminalExpansionRatio == null ||
-        poleTerminalExpansionRatio > maxPoleTerminalExpansionRatio))
-  ) {
-    return null;
-  }
-
   const flagToPoleBarsRatio = flagBars / options.poleLookbackBars;
   if (
     maxFlagToPoleBarsRatio > 0 &&
@@ -636,6 +607,28 @@ const buildCandidate = ({
     return null;
   }
 
+  const { path, consistency: poleDirectionalConsistencyRatio } =
+    measurePolePath(candles, poleStartPosition, poleEndPosition, direction);
+  const poleEfficiencyRatio = path <= Number.EPSILON ? 0 : poleMove / path;
+  if (
+    poleEfficiencyRatio < options.minPoleEfficiencyRatio ||
+    poleDirectionalConsistencyRatio < minPoleDirectionalConsistencyRatio
+  )
+    return null;
+  const poleTerminalExpansionRatio = calculatePoleTerminalExpansion(
+    candles,
+    poleStartPosition,
+    flagStartPosition,
+    options.poleTerminalBars,
+  );
+  if (
+    maxPoleTerminalExpansionRatio > 0 &&
+    (poleTerminalExpansionRatio == null ||
+      poleTerminalExpansionRatio > maxPoleTerminalExpansionRatio)
+  )
+    return null;
+
+  const flagCandles = candles.slice(flagStartPosition, -1);
   const upperPivotsWithX = findBoundaryPivots({
     candles: flagCandles,
     radius: options.pivotRadius,
@@ -707,7 +700,9 @@ const buildCandidate = ({
     return null;
   }
 
-  const poleVolume = averageVolume(poleCandles);
+  const poleVolume = averageVolume(
+    candles.slice(poleStartPosition, flagStartPosition),
+  );
   const flagVolume = averageVolume(flagCandles);
   const flagToPoleVolumeRatio =
     poleVolume != null && flagVolume != null && poleVolume > Number.EPSILON
@@ -1085,7 +1080,7 @@ export const createFlagEngine = ({
       state.candles.splice(0, state.candles.length - maxCandles);
     }
 
-    const atr = calculateAtr(state.candles.slice(0, -1), options.atrPeriod);
+    const atr = calculatePriorAtr(state.candles, options.atrPeriod);
     if (atr == null || atr <= 0) return snapshot();
 
     const pendingPattern = resolvePending({

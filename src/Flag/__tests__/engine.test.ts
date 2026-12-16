@@ -299,3 +299,33 @@ describe("Flag engine", () => {
     expect(restoredState.bufferedCandles).toBeLessThanOrEqual(15);
   });
 });
+
+it.each([makeBullFlagCandles, makeBearFlagCandles])(
+  "keeps the exact pole and prior ATR windows when the breakout candle is volatile (%#)",
+  (makePattern) => {
+    const candles = makePattern({ startIndex: 1 });
+    const history = [makeCandle(0, 40, 1000, 1, 40), ...candles.slice(0, -1)];
+    const breakout = candles[candles.length - 1]!;
+    const config = makeFlagConfig({
+      FLAG_POLE_TERMINAL_BARS: 2,
+      FLAG_MIN_POLE_MOVE_PCT: 16,
+      FLAG_MIN_POLE_EFFICIENCY_RATIO: 1,
+      FLAG_MAX_FLAG_TO_POLE_BARS_RATIO: 1.6,
+    });
+    const seeded = createFlagEngine({ config, initialCandles: history });
+    const live = createFlagEngine({ config });
+    for (const bar of history) live.next(bar);
+    const expected = live.next(breakout).pattern;
+    expect(expected).toMatchObject({
+      poleStart: { timestamp: candles[0]?.timestamp },
+      poleEnd: { timestamp: candles[5]?.timestamp },
+      poleTerminalExpansionRatio: 1.25,
+      poleDirectionalConsistencyRatio: 1,
+      poleEfficiencyRatio: 1,
+      flagToPoleVolumeRatio: 1,
+    });
+    expect(
+      seeded.next({ ...breakout, high: 9999, low: 1, volume: 99999 }).pattern,
+    ).toEqual(expected);
+  },
+);
